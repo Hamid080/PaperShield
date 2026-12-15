@@ -32,6 +32,14 @@ jobs:
         with:
           gradle-version: "8.9"
 
+      - name: Restore consistent debug keystore
+        if: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 != '' }}
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          mkdir -p ~/.android
+          echo "$KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+
       - name: Build Debug APK
         run: |
           if [ -f "./gradlew" ]; then
