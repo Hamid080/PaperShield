@@ -12,6 +12,7 @@ data class EyeCareSettings(
     val maxBlueLightIntensity: Float = 0.65f,   // Peak late-night ceiling (0f..0.85f)
     val manualBlueLightIntensity: Float = 0.35f,// Used when dynamicScheduleEnabled == false
     val colorTemperatureKelvin: Int = 2700,     // 1800K (deep amber) .. 5000K (gentle warm)
+    val amberRednessBias: Float = 0.65f,        // 0f (warm yellow) .. 1f (deep Xiaomi-like amber-red)
     val rampStartHour: Int = 18,                // 18:00 start increasing
     val rampPeakHour: Int = 23,                 // 23:00 reach max intensity
     val morningResetHour: Int = 7,              // 07:00 ease back to baseline
@@ -66,6 +67,7 @@ data class EyeCareSettings(
 
 data class LiveEngineStatus(
     val serviceRunning: Boolean = false,
+    val usingAccessibilityOverlay: Boolean = false,
     val circadianFactor: Float = 0f,           // 0f (day baseline) .. 1f (night peak)
     val effectiveBlueLightAlpha: Float = 0f,
     val effectiveKelvin: Int = 4500,

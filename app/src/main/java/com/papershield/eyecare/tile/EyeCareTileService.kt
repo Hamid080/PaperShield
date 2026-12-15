@@ -4,6 +4,7 @@ import android.provider.Settings
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import com.papershield.eyecare.data.SettingsRepository
+import com.papershield.eyecare.overlay.EyeCareAccessibilityBridge
 import com.papershield.eyecare.overlay.EyeCareOverlayService
 import com.papershield.eyecare.overlay.EyeCareRuntimeState
 import kotlinx.coroutines.CoroutineScope
@@ -22,7 +23,7 @@ class EyeCareTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        if (!Settings.canDrawOverlays(this)) return
+        if (!Settings.canDrawOverlays(this) && !EyeCareAccessibilityBridge.isConnected()) return
 
         val running = EyeCareRuntimeState.status.value.serviceRunning
         val repo = SettingsRepository(applicationContext)

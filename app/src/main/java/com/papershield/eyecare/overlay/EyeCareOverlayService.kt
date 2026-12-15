@@ -118,12 +118,22 @@ class EyeCareOverlayService : LifecycleService() {
         createNotificationChannel()
         startForeground(NOTIFICATION_ID, buildNotification())
 
-        if (!Settings.canDrawOverlays(this)) {
+        if (!Settings.canDrawOverlays(this) && !EyeCareAccessibilityBridge.isConnected()) {
             stopSelf()
             return
         }
 
-        attachOverlay()
+        EyeCareAccessibilityBridge.setConnectionListener { connected ->
+            if (connected) {
+                detachStandardOverlay()
+                EyeCareAccessibilityBridge.attachOverlay()
+            } else if (Settings.canDrawOverlays(this)) {
+                attachStandardOverlay()
+            }
+            recomputeAndRender()
+        }
+
+        ensureActiveOverlayAttached()
 
         ambientMonitor = AmbientLightMonitor(this) { lux ->
             currentLux = lux
@@ -162,8 +172,17 @@ class EyeCareOverlayService : LifecycleService() {
         return START_STICKY
     }
 
-    private fun attachOverlay() {
-        if (overlayView != null) return
+    private fun ensureActiveOverlayAttached() {
+        if (EyeCareAccessibilityBridge.isConnected()) {
+            detachStandardOverlay()
+            EyeCareAccessibilityBridge.attachOverlay()
+        } else if (Settings.canDrawOverlays(this)) {
+            attachStandardOverlay()
+        }
+    }
+
+    private fun attachStandardOverlay() {
+        if (overlayView != null || !Settings.canDrawOverlays(this)) return
         val view = EyeCareOverlayView(this)
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -182,8 +201,18 @@ class EyeCareOverlayService : LifecycleService() {
             }
         }
 
-        windowManager.addView(view, params)
-        overlayView = view
+        runCatching {
+            windowManager.addView(view, params)
+            overlayView = view
+        }
+    }
+
+    private fun detachStandardOverlay() {
+        overlayView?.let { view ->
+            view.release()
+            runCatching { windowManager.removeView(view) }
+        }
+        overlayView = null
     }
 
     private fun observeSettings() {
@@ -200,7 +229,9 @@ class EyeCareOverlayService : LifecycleService() {
 
                 if (!settings.perAppAutoPauseEnabled) {
                     pausedForApp = null
-                    overlayView?.setPausedSmoothly(false)
+                    if (!EyeCareAccessibilityBridge.setPausedSmoothly(false)) {
+                        overlayView?.setPausedSmoothly(false)
+                    }
                 }
 
                 if (!settings.microBreakEnabled) {
@@ -251,7 +282,9 @@ class EyeCareOverlayService : LifecycleService() {
                     val fgPkg = ForegroundAppMonitor.getCurrentForegroundPackage(this@EyeCareOverlayService)
                     val shouldPause = fgPkg != null && currentSettings.excludedPackages.contains(fgPkg)
                     pausedForApp = if (shouldPause) fgPkg else null
-                    overlayView?.setPausedSmoothly(shouldPause)
+                    if (!EyeCareAccessibilityBridge.setPausedSmoothly(shouldPause)) {
+                        overlayView?.setPausedSmoothly(shouldPause)
+                    }
                 }
 
                 // Refresh Circadian & Status every 15 seconds (or immediately during break countdown)
@@ -270,7 +303,9 @@ class EyeCareOverlayService : LifecycleService() {
                 val waitMs = currentSettings.blinkIntervalSeconds.coerceIn(4, 20) * 1_000L
                 delay(waitMs)
                 if (isScreenOn && pausedForApp == null) {
-                    overlayView?.triggerBlinkPulse()
+                    if (!EyeCareAccessibilityBridge.triggerBlinkPulse()) {
+                        overlayView?.triggerBlinkPulse()
+                    }
                 }
             }
         }
@@ -330,15 +365,27 @@ class EyeCareOverlayService : LifecycleService() {
             settings = currentSettings,
             ambientLux = currentLux
         )
-        overlayView?.updateFilter(
-            newParams = computed,
+        val usingAccessibility = EyeCareAccessibilityBridge.updateFilter(
+            params = computed,
             blinkOpacity = currentSettings.blinkCueOpacity,
             breakDue = breakDue,
             tooClose = tooCloseWarning
         )
+        if (usingAccessibility) {
+            detachStandardOverlay()
+        } else {
+            attachStandardOverlay()
+            overlayView?.updateFilter(
+                newParams = computed,
+                blinkOpacity = currentSettings.blinkCueOpacity,
+                breakDue = breakDue,
+                tooClose = tooCloseWarning
+            )
+        }
         EyeCareRuntimeState.update {
             it.copy(
                 serviceRunning = true,
+                usingAccessibilityOverlay = usingAccessibility,
                 circadianFactor = computed.circadianFactor,
                 effectiveBlueLightAlpha = computed.blueLightAlpha,
                 effectiveKelvin = computed.effectiveKelvin,
@@ -399,11 +446,9 @@ class EyeCareOverlayService : LifecycleService() {
         ambientMonitor?.stop()
         distanceMonitor?.shutdown()
         runCatching { unregisterReceiver(screenReceiver) }
-        overlayView?.let { view ->
-            view.release()
-            runCatching { windowManager.removeView(view) }
-        }
-        overlayView = null
+        EyeCareAccessibilityBridge.setConnectionListener(null)
+        EyeCareAccessibilityBridge.detachOverlay()
+        detachStandardOverlay()
         EyeCareRuntimeState.update { LiveEngineStatus(serviceRunning = false) }
     }
 }

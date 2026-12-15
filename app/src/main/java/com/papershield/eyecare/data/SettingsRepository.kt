@@ -29,6 +29,7 @@ class SettingsRepository(private val context: Context) {
         val MAX_BLUE_LIGHT = floatPreferencesKey("max_blue_light")
         val MANUAL_BLUE_LIGHT = floatPreferencesKey("manual_blue_light")
         val COLOR_KELVIN = intPreferencesKey("color_kelvin")
+        val AMBER_REDNESS_BIAS = floatPreferencesKey("amber_redness_bias")
         val RAMP_START_HOUR = intPreferencesKey("ramp_start_hour")
         val RAMP_PEAK_HOUR = intPreferencesKey("ramp_peak_hour")
         val MORNING_RESET_HOUR = intPreferencesKey("morning_reset_hour")
@@ -74,6 +75,7 @@ class SettingsRepository(private val context: Context) {
             maxBlueLightIntensity = p[Keys.MAX_BLUE_LIGHT] ?: d.maxBlueLightIntensity,
             manualBlueLightIntensity = p[Keys.MANUAL_BLUE_LIGHT] ?: d.manualBlueLightIntensity,
             colorTemperatureKelvin = p[Keys.COLOR_KELVIN] ?: d.colorTemperatureKelvin,
+            amberRednessBias = p[Keys.AMBER_REDNESS_BIAS] ?: d.amberRednessBias,
             rampStartHour = p[Keys.RAMP_START_HOUR] ?: d.rampStartHour,
             rampPeakHour = p[Keys.RAMP_PEAK_HOUR] ?: d.rampPeakHour,
             morningResetHour = p[Keys.MORNING_RESET_HOUR] ?: d.morningResetHour,
@@ -113,6 +115,7 @@ class SettingsRepository(private val context: Context) {
                 maxBlueLightIntensity = p[Keys.MAX_BLUE_LIGHT] ?: 0.65f,
                 manualBlueLightIntensity = p[Keys.MANUAL_BLUE_LIGHT] ?: 0.35f,
                 colorTemperatureKelvin = p[Keys.COLOR_KELVIN] ?: 2700,
+                amberRednessBias = p[Keys.AMBER_REDNESS_BIAS] ?: 0.65f,
                 rampStartHour = p[Keys.RAMP_START_HOUR] ?: 18,
                 rampPeakHour = p[Keys.RAMP_PEAK_HOUR] ?: 23,
                 morningResetHour = p[Keys.MORNING_RESET_HOUR] ?: 7,
@@ -148,6 +151,7 @@ class SettingsRepository(private val context: Context) {
             p[Keys.MAX_BLUE_LIGHT] = updated.maxBlueLightIntensity
             p[Keys.MANUAL_BLUE_LIGHT] = updated.manualBlueLightIntensity
             p[Keys.COLOR_KELVIN] = updated.colorTemperatureKelvin
+            p[Keys.AMBER_REDNESS_BIAS] = updated.amberRednessBias
             p[Keys.RAMP_START_HOUR] = updated.rampStartHour
             p[Keys.RAMP_PEAK_HOUR] = updated.rampPeakHour
             p[Keys.MORNING_RESET_HOUR] = updated.morningResetHour

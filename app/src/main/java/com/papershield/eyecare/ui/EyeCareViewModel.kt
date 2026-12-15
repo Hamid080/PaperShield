@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.papershield.eyecare.data.SettingsRepository
 import com.papershield.eyecare.model.EyeCareSettings
 import com.papershield.eyecare.model.LiveEngineStatus
+import com.papershield.eyecare.overlay.EyeCareAccessibilityBridge
 import com.papershield.eyecare.overlay.EyeCareOverlayService
 import com.papershield.eyecare.overlay.EyeCareRuntimeState
 import kotlinx.coroutines.flow.SharingStarted
@@ -25,6 +26,7 @@ class EyeCareViewModel(application: Application) : AndroidViewModel(application)
     )
 
     val liveStatus: StateFlow<LiveEngineStatus> = EyeCareRuntimeState.status
+    val accessibilityConnected: StateFlow<Boolean> = EyeCareAccessibilityBridge.connected
 
     fun updateSettings(transform: (EyeCareSettings) -> EyeCareSettings) {
         viewModelScope.launch {
@@ -34,7 +36,7 @@ class EyeCareViewModel(application: Application) : AndroidViewModel(application)
 
     fun setMasterEnabled(enabled: Boolean) {
         val ctx = getApplication<Application>().applicationContext
-        if (enabled && !Settings.canDrawOverlays(ctx)) return
+        if (enabled && !Settings.canDrawOverlays(ctx) && !EyeCareAccessibilityBridge.isConnected()) return
         viewModelScope.launch {
             repository.update { it.copy(masterEnabled = enabled) }
             if (enabled) {

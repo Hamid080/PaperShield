@@ -14,6 +14,7 @@ data class ComputedFilterParams(
     val blueLightAlpha: Float,
     val effectiveKelvin: Int,
     val paperGrainAlpha: Float,
+    val paperMatteRgb: Int,
     val paperMatteAlpha: Float,
     val extraDimAlpha: Float
 )
@@ -137,31 +138,51 @@ object CircadianCalculator {
 
         return ComputedFilterParams(
             circadianFactor = factor,
-            blueLightRgb = kelvinToWarmFilterColor(effectiveKelvin),
+            blueLightRgb = kelvinToWarmFilterColor(effectiveKelvin, settings.amberRednessBias),
             blueLightAlpha = effectiveBlueAlpha,
             effectiveKelvin = effectiveKelvin,
             paperGrainAlpha = effectiveGrain,
+            paperMatteRgb = computeWarmPaperMatteColor(settings.amberRednessBias),
             paperMatteAlpha = effectiveMatte,
             extraDimAlpha = effectiveExtraDim
         )
     }
 
     /**
-     * Converts color temperature in Kelvin (1800K..5500K) to a warm RGB tint
-     * based on Tanner Helland's blackbody approximation, biased slightly warmer
-     * for clean screen-overlay subtraction of blue wavelengths.
+     * Converts color temperature in Kelvin (1800K..5500K) to a soothing amber-red RGB tint.
+     * Suppresses both blue and excess green channels according to [rednessBias] so the overlay
+     * closely resembles Xiaomi Reading Mode / f.lux instead of looking harsh yellow.
      */
-    fun kelvinToWarmFilterColor(kelvin: Int): Int {
+    fun kelvinToWarmFilterColor(kelvin: Int, rednessBias: Float = 0.65f): Int {
         val temp = kelvin.coerceIn(1500, 6500) / 100.0
+        val bias = rednessBias.coerceIn(0f, 1f).toDouble()
         val red = 255.0
-        val green = (99.4708025861 * ln(temp) - 161.1195681661).coerceIn(0.0, 255.0)
-        val blue = if (temp <= 19.0) {
+        val baseGreen = (99.4708025861 * ln(temp) - 161.1195681661).coerceIn(0.0, 255.0)
+        val baseBlue = if (temp <= 19.0) {
             0.0
         } else {
             (138.5177312231 * ln(temp - 10.0) - 305.0447927307).coerceIn(0.0, 255.0)
         }
-        // Reduce blue channel further so overlay effectively absorbs blue light
-        val adjustedBlue = (blue * 0.45).pow(1.0).coerceIn(0.0, 140.0)
-        return Color.rgb(red.toInt(), green.toInt(), adjustedBlue.toInt())
+
+        // Pull green down as rednessBias rises: 0.85x (warm paper) -> 0.28x (deep reddish amber)
+        val greenFactor = 0.85 - (0.57 * bias)
+        val adjustedGreen = (baseGreen * greenFactor).coerceIn(0.0, 220.0)
+
+        // Strongly attenuate blue to avoid muddy yellow-grey washout
+        val blueFactor = (0.28 - (0.23 * bias)).coerceAtLeast(0.0)
+        val adjustedBlue = (baseBlue * blueFactor).pow(1.0).coerceIn(0.0, 90.0)
+
+        return Color.rgb(red.toInt(), adjustedGreen.toInt(), adjustedBlue.toInt())
+    }
+
+    /**
+     * Warm parchment-to-peach matte wash that softens harsh whites without adding a yellow cast.
+     */
+    fun computeWarmPaperMatteColor(rednessBias: Float): Int {
+        val bias = rednessBias.coerceIn(0f, 1f)
+        val r = (232f - 8f * bias).toInt()
+        val g = (214f - 32f * bias).toInt()
+        val b = (194f - 32f * bias).toInt()
+        return Color.rgb(r, g, b)
     }
 }

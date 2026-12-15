@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import com.papershield.eyecare.data.SettingsRepository
+import com.papershield.eyecare.overlay.EyeCareAccessibilityBridge
 import com.papershield.eyecare.overlay.EyeCareOverlayService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,7 +22,8 @@ class BootReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val settings = SettingsRepository(context.applicationContext).settingsFlow.first()
-                if (settings.autoStartOnBoot && settings.masterEnabled && Settings.canDrawOverlays(context)) {
+                val canDraw = Settings.canDrawOverlays(context) || EyeCareAccessibilityBridge.isConnected()
+                if (settings.autoStartOnBoot && settings.masterEnabled && canDraw) {
                     EyeCareOverlayService.start(context.applicationContext)
                 }
             } finally {

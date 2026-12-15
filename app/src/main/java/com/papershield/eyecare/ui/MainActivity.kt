@@ -94,6 +94,7 @@ private fun PaperShieldScreen(viewModel: EyeCareViewModel) {
     val context = LocalContext.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val liveStatus by viewModel.liveStatus.collectAsStateWithLifecycle()
+    val accessibilityConnected by viewModel.accessibilityConnected.collectAsStateWithLifecycle()
 
     var hasOverlayPermission by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var hasUsagePermission by remember { mutableStateOf(ForegroundAppMonitor.hasUsageStatsPermission(context)) }
@@ -150,6 +151,7 @@ private fun PaperShieldScreen(viewModel: EyeCareViewModel) {
                 settings = settings,
                 liveStatus = liveStatus,
                 hasOverlayPermission = hasOverlayPermission,
+                accessibilityConnected = accessibilityConnected,
                 onRefreshPermissions = {
                     hasOverlayPermission = Settings.canDrawOverlays(context)
                     hasUsagePermission = ForegroundAppMonitor.hasUsageStatsPermission(context)
@@ -162,9 +164,12 @@ private fun PaperShieldScreen(viewModel: EyeCareViewModel) {
                     )
                     context.startActivity(intent)
                 },
+                onRequestAccessibility = {
+                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                },
                 onToggleMaster = { enabled ->
                     hasOverlayPermission = Settings.canDrawOverlays(context)
-                    if (!hasOverlayPermission) {
+                    if (!hasOverlayPermission && !accessibilityConnected) {
                         val intent = Intent(
                             Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                             Uri.parse("package:${context.packageName}")
@@ -263,6 +268,16 @@ private fun PaperShieldScreen(viewModel: EyeCareViewModel) {
                     onValueChange = { v ->
                         val rounded = (v / 100f).roundToInt() * 100
                         viewModel.updateSettings { it.copy(colorTemperatureKelvin = rounded) }
+                    }
+                )
+
+                LabeledSlider(
+                    label = "تناژ قرمزی / کهربایی (شبیه شیائومی)",
+                    valueText = "${(settings.amberRednessBias * 100).roundToInt()}%",
+                    value = settings.amberRednessBias,
+                    valueRange = 0f..1f,
+                    onValueChange = { v ->
+                        viewModel.updateSettings { it.copy(amberRednessBias = v) }
                     }
                 )
             }
@@ -530,8 +545,10 @@ private fun MasterControlCard(
     settings: EyeCareSettings,
     liveStatus: LiveEngineStatus,
     hasOverlayPermission: Boolean,
+    accessibilityConnected: Boolean,
     onRefreshPermissions: () -> Unit,
     onRequestOverlay: () -> Unit,
+    onRequestAccessibility: () -> Unit,
     onToggleMaster: (Boolean) -> Unit,
     onToggleBoot: (Boolean) -> Unit
 ) {
@@ -567,7 +584,7 @@ private fun MasterControlCard(
                 )
             }
 
-            if (!hasOverlayPermission) {
+            if (!hasOverlayPermission && !accessibilityConnected) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = onRequestOverlay, modifier = Modifier.weight(1f)) {
                         Text("فعال‌سازی مجوز Overlay")
@@ -576,6 +593,26 @@ private fun MasterControlCard(
                         Text("بررسی مجدد")
                     }
                 }
+            }
+
+            if (!accessibilityConnected) {
+                FilledTonalButton(
+                    onClick = onRequestAccessibility,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("فعال‌سازی روی نوتیفیکیشن و همه اپ‌ها (Accessibility)")
+                }
+                Text(
+                    "در اندروید ۱۳+ شیائومی اگر گزینه Accessibility قفل بود، در App Info گزینه Allow restricted settings را بزنید.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            } else {
+                Text(
+                    "حالت لایه: Accessibility (فعال روی نوتیفیکیشن، کنترل سنتر و همه اپ‌ها)",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
 
             if (liveStatus.serviceRunning) {

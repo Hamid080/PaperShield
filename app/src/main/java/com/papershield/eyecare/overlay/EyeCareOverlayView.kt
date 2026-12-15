@@ -106,7 +106,7 @@ class EyeCareOverlayView(context: Context) : View(context) {
         // 2. Paper-Like Soft Matte Wash (warm cream/sepia veil that tames harsh whites)
         val matteAlpha = (p.paperMatteAlpha * m * 120f).toInt().coerceIn(0, 110)
         if (matteAlpha > 0) {
-            paperMattePaint.color = Color.rgb(236, 222, 198)
+            paperMattePaint.color = p.paperMatteRgb
             paperMattePaint.alpha = matteAlpha
             canvas.drawRect(0f, 0f, w, h, paperMattePaint)
         }
@@ -131,7 +131,7 @@ class EyeCareOverlayView(context: Context) : View(context) {
             val pulseAlpha = (blinkPulseFraction * blinkCueOpacity * 180f).toInt().coerceIn(0, 180)
             blinkCuePaint.shader = LinearGradient(
                 0f, 0f, 0f, bandHeight,
-                Color.argb(pulseAlpha, 255, 214, 153),
+                Color.argb(pulseAlpha, 255, 168, 112),
                 Color.TRANSPARENT,
                 Shader.TileMode.CLAMP
             )
