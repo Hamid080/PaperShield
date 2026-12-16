@@ -2,5 +2,5 @@
 <resources>
     <string name="app_name">PaperShield</string>
     <string name="tile_label">PaperShield</string>
-    <string name="accessibility_service_description">اجازه نمایش فیلتر نور محافظ چشم PaperShield روی پنل نوتیفیکیشن، کنترل سنتر و همه اپلیکیشن‌ها بدون خواندن محتوای صفحه.</string>
+    <string name="accessibility_service_description">Allows PaperShield to display its eye-care filter over the notification shade, Control Center, and apps without reading screen content.</string>
 </resources>

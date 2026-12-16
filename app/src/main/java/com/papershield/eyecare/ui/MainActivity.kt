@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -48,6 +47,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -80,7 +80,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             PaperShieldTheme {
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                val settings by viewModel.settings.collectAsStateWithLifecycle()
+                val direction = if (settings.appLanguage == "fa") LayoutDirection.Rtl else LayoutDirection.Ltr
+                CompositionLocalProvider(LocalLayoutDirection provides direction) {
                     PaperShieldScreen(viewModel)
                 }
             }
@@ -95,6 +97,7 @@ private fun PaperShieldScreen(viewModel: EyeCareViewModel) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val liveStatus by viewModel.liveStatus.collectAsStateWithLifecycle()
     val accessibilityConnected by viewModel.accessibilityConnected.collectAsStateWithLifecycle()
+    val str = remember(settings.appLanguage) { appStrings(settings.appLanguage) }
 
     var hasOverlayPermission by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var hasUsagePermission by remember { mutableStateOf(ForegroundAppMonitor.hasUsageStatsPermission(context)) }
@@ -105,10 +108,6 @@ private fun PaperShieldScreen(viewModel: EyeCareViewModel) {
                 PackageManager.PERMISSION_GRANTED
         )
     }
-
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -126,10 +125,20 @@ private fun PaperShieldScreen(viewModel: EyeCareViewModel) {
                     Column {
                         Text("PaperShield", fontWeight = FontWeight.Bold)
                         Text(
-                            "فیلتر هوشمند و حالت کاغذی محافظ چشم",
+                            str.appSubtitle,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                },
+                actions = {
+                    TextButton(
+                        onClick = {
+                            val nextLang = if (settings.appLanguage == "fa") "en" else "fa"
+                            viewModel.updateSettings { it.copy(appLanguage = nextLang) }
+                        }
+                    ) {
+                        Text(str.langToggleLabel, fontWeight = FontWeight.SemiBold)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -146,8 +155,8 @@ private fun PaperShieldScreen(viewModel: EyeCareViewModel) {
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Master Control & Live Status Card
             MasterControlCard(
+                str = str,
                 settings = settings,
                 liveStatus = liveStatus,
                 hasOverlayPermission = hasOverlayPermission,
@@ -176,9 +185,6 @@ private fun PaperShieldScreen(viewModel: EyeCareViewModel) {
                         )
                         context.startActivity(intent)
                     } else {
-                        if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        }
                         viewModel.setMasterEnabled(enabled)
                     }
                 },
@@ -190,20 +196,20 @@ private fun PaperShieldScreen(viewModel: EyeCareViewModel) {
             // 1. Dynamic Blue Light Filter
             FeatureToggleCard(
                 icon = Icons.Default.WbSunny,
-                title = "فیلتر نور آبی داینامیک (Circadian Blue Light)",
-                subtitle = "شروع از حداقل روزانه و افزایش نرم با نزدیک شدن به شب",
+                title = str.blueLightTitle,
+                subtitle = str.blueLightSubtitle,
                 checked = settings.blueLightEnabled,
                 onCheckedChange = { v -> viewModel.updateSettings { it.copy(blueLightEnabled = v) } }
             ) {
                 InlineSwitchRow(
-                    label = "حالت داینامیک شبانه‌روزی (Dynamic Curve)",
+                    label = str.dynamicCurveLabel,
                     checked = settings.dynamicScheduleEnabled,
                     onCheckedChange = { v -> viewModel.updateSettings { it.copy(dynamicScheduleEnabled = v) } }
                 )
 
                 if (settings.dynamicScheduleEnabled) {
                     LabeledSlider(
-                        label = "حداقل شدت روزانه (Baseline)",
+                        label = str.minDayIntensity,
                         valueText = "${(settings.minBlueLightIntensity * 100).roundToInt()}%",
                         value = settings.minBlueLightIntensity,
                         valueRange = 0f..0.50f,
@@ -217,10 +223,10 @@ private fun PaperShieldScreen(viewModel: EyeCareViewModel) {
                         }
                     )
                     LabeledSlider(
-                        label = "حداکثر شدت شبانه (Night Peak)",
+                        label = str.maxNightIntensity,
                         valueText = "${(settings.maxBlueLightIntensity * 100).roundToInt()}%",
                         value = settings.maxBlueLightIntensity,
-                        valueRange = 0.15f..0.85f,
+                        valueRange = 0.05f..0.85f,
                         onValueChange = { v ->
                             viewModel.updateSettings {
                                 it.copy(
@@ -231,7 +237,7 @@ private fun PaperShieldScreen(viewModel: EyeCareViewModel) {
                         }
                     )
                     LabeledSlider(
-                        label = "ساعت شروع افزایش فیلتر",
+                        label = str.rampStartHour,
                         valueText = "${settings.rampStartHour}:00",
                         value = settings.rampStartHour.toFloat(),
                         valueRange = 14f..21f,
@@ -241,7 +247,7 @@ private fun PaperShieldScreen(viewModel: EyeCareViewModel) {
                         }
                     )
                     LabeledSlider(
-                        label = "ساعت اوج شبانه",
+                        label = str.rampPeakHour,
                         valueText = "${settings.rampPeakHour}:00",
                         value = settings.rampPeakHour.toFloat(),
                         valueRange = 20f..23f,
@@ -252,7 +258,7 @@ private fun PaperShieldScreen(viewModel: EyeCareViewModel) {
                     )
                 } else {
                     LabeledSlider(
-                        label = "شدت دستی (Manual Override)",
+                        label = str.manualIntensity,
                         valueText = "${(settings.manualBlueLightIntensity * 100).roundToInt()}%",
                         value = settings.manualBlueLightIntensity,
                         valueRange = 0f..0.85f,
@@ -261,7 +267,7 @@ private fun PaperShieldScreen(viewModel: EyeCareViewModel) {
                 }
 
                 LabeledSlider(
-                    label = "دمای رنگ شب (Kelvin)",
+                    label = str.nightKelvin,
                     valueText = "${settings.colorTemperatureKelvin}K",
                     value = settings.colorTemperatureKelvin.toFloat(),
                     valueRange = 1800f..5000f,
@@ -272,7 +278,7 @@ private fun PaperShieldScreen(viewModel: EyeCareViewModel) {
                 )
 
                 LabeledSlider(
-                    label = "تناژ قرمزی / کهربایی (شبیه شیائومی)",
+                    label = str.amberRednessLabel,
                     valueText = "${(settings.amberRednessBias * 100).roundToInt()}%",
                     value = settings.amberRednessBias,
                     valueRange = 0f..1f,
@@ -285,25 +291,25 @@ private fun PaperShieldScreen(viewModel: EyeCareViewModel) {
             // 2. Paper-Like Mode
             FeatureToggleCard(
                 icon = Icons.Default.FilterFrames,
-                title = "حالت کاغذی (Paper-like Context)",
-                subtitle = "بافت ریز کاغذ + نرم کردن کنتراست سفید خالص",
+                title = str.paperTitle,
+                subtitle = str.paperSubtitle,
                 checked = settings.paperModeEnabled,
                 onCheckedChange = { v -> viewModel.updateSettings { it.copy(paperModeEnabled = v) } }
             ) {
                 InlineSwitchRow(
-                    label = "تقویت خودکار بافت کاغذی در شب",
+                    label = str.paperDynamicBoost,
                     checked = settings.paperDynamicBoost,
                     onCheckedChange = { v -> viewModel.updateSettings { it.copy(paperDynamicBoost = v) } }
                 )
                 LabeledSlider(
-                    label = "بافت ریز کاغذ (Paper Grain)",
+                    label = str.paperGrainLabel,
                     valueText = "${(settings.paperGrainIntensity * 100).roundToInt()}%",
                     value = settings.paperGrainIntensity,
                     valueRange = 0f..1f,
                     onValueChange = { v -> viewModel.updateSettings { it.copy(paperGrainIntensity = v) } }
                 )
                 LabeledSlider(
-                    label = "نرمی کنتراست و رنگ کرم (Matte Sepia)",
+                    label = str.paperMatteLabel,
                     valueText = "${(settings.paperMatteSoftness * 100).roundToInt()}%",
                     value = settings.paperMatteSoftness,
                     valueRange = 0f..0.60f,
@@ -314,20 +320,20 @@ private fun PaperShieldScreen(viewModel: EyeCareViewModel) {
             // 3. Software DC Dimming / Anti-Flicker
             FeatureToggleCard(
                 icon = Icons.Default.Brightness4,
-                title = "تاریک‌سازی نرم‌افزاری / Anti-Flicker",
-                subtitle = "کاهش نور فراتر از حداقل گوشی و کاهش سوسو (مناسب شب و AMOLED)",
+                title = str.dcDimTitle,
+                subtitle = str.dcDimSubtitle,
                 checked = settings.dcDimmingEnabled,
                 onCheckedChange = { v -> viewModel.updateSettings { it.copy(dcDimmingEnabled = v) } }
             ) {
                 LabeledSlider(
-                    label = "شدت تاریک‌سازی نرم‌افزاری (Extra Dim)",
+                    label = str.extraDimLabel,
                     valueText = "${(settings.extraDimIntensity * 100).roundToInt()}%",
                     value = settings.extraDimIntensity,
                     valueRange = 0f..0.75f,
                     onValueChange = { v -> viewModel.updateSettings { it.copy(extraDimIntensity = v) } }
                 )
                 InlineSwitchRow(
-                    label = "قفل کف روشنایی سخت‌افزاری (DC Floor)",
+                    label = str.lockHwFloor,
                     checked = settings.lockHardwareBrightnessFloor,
                     onCheckedChange = { v ->
                         hasWriteSettings = Settings.System.canWrite(context)
@@ -344,7 +350,7 @@ private fun PaperShieldScreen(viewModel: EyeCareViewModel) {
                 )
                 if (settings.lockHardwareBrightnessFloor) {
                     LabeledSlider(
-                        label = "کف روشنایی سیستم",
+                        label = str.hwFloorLabel,
                         valueText = "${(settings.hardwareBrightnessFloor * 100).roundToInt()}%",
                         value = settings.hardwareBrightnessFloor,
                         valueRange = 0.25f..0.75f,
@@ -356,20 +362,20 @@ private fun PaperShieldScreen(viewModel: EyeCareViewModel) {
             // 4. Adaptive Ambient Light
             FeatureToggleCard(
                 icon = Icons.Default.AutoAwesome,
-                title = "تطبیق با سنسور نور محیط (Ambient Sensor)",
-                subtitle = "تقویت ملایم در اتاق تاریک و کاهش خودکار زیر نور آفتاب",
+                title = str.ambientTitle,
+                subtitle = str.ambientSubtitle,
                 checked = settings.ambientAdaptiveEnabled,
                 onCheckedChange = { v -> viewModel.updateSettings { it.copy(ambientAdaptiveEnabled = v) } }
             ) {
                 LabeledSlider(
-                    label = "تقویت در محیط تاریک (< 35 Lux)",
+                    label = str.darkRoomBoost,
                     valueText = "+${(settings.darkRoomBoost * 100).roundToInt()}%",
                     value = settings.darkRoomBoost,
                     valueRange = 0f..0.40f,
                     onValueChange = { v -> viewModel.updateSettings { it.copy(darkRoomBoost = v) } }
                 )
                 InlineSwitchRow(
-                    label = "کاهش خودکار زیر نور مستقیم آفتاب",
+                    label = str.brightSunEase,
                     checked = settings.brightSunEaseOff,
                     onCheckedChange = { v -> viewModel.updateSettings { it.copy(brightSunEaseOff = v) } }
                 )
@@ -378,21 +384,21 @@ private fun PaperShieldScreen(viewModel: EyeCareViewModel) {
             // 5. Subtle Blink Cue
             FeatureToggleCard(
                 icon = Icons.Default.RemoveRedEye,
-                title = "یادآور نامحسوس پلک زدن (Blink Cue)",
-                subtitle = "پالس بسیار ملایم در لبه بالای صفحه برای جلوگیری از خشکی چشم",
+                title = str.blinkTitle,
+                subtitle = str.blinkSubtitle,
                 checked = settings.blinkCueEnabled,
                 onCheckedChange = { v -> viewModel.updateSettings { it.copy(blinkCueEnabled = v) } }
             ) {
                 LabeledSlider(
-                    label = "فاصله بین هر پالس",
-                    valueText = "${settings.blinkIntervalSeconds} ثانیه",
+                    label = str.blinkInterval,
+                    valueText = str.secondsUnit(settings.blinkIntervalSeconds),
                     value = settings.blinkIntervalSeconds.toFloat(),
                     valueRange = 4f..15f,
                     steps = 10,
                     onValueChange = { v -> viewModel.updateSettings { it.copy(blinkIntervalSeconds = v.roundToInt()) } }
                 )
                 LabeledSlider(
-                    label = "شفافیت پالس",
+                    label = str.blinkOpacity,
                     valueText = "${(settings.blinkCueOpacity * 100).roundToInt()}%",
                     value = settings.blinkCueOpacity,
                     valueRange = 0.10f..0.75f,
@@ -403,22 +409,22 @@ private fun PaperShieldScreen(viewModel: EyeCareViewModel) {
             // 6. 20-20-20 Micro-Break
             FeatureToggleCard(
                 icon = Icons.Default.Timer,
-                title = "یادآور قانون ۲۰-۲۰-۲۰ (Micro-Break)",
-                subtitle = "هاله سبز ملایم دور صفحه برای نگاه به فاصله ۶ متری",
+                title = str.breakTitle,
+                subtitle = str.breakSubtitle,
                 checked = settings.microBreakEnabled,
                 onCheckedChange = { v -> viewModel.updateSettings { it.copy(microBreakEnabled = v) } }
             ) {
                 LabeledSlider(
-                    label = "زمان کار مداوم قبل از استراحت",
-                    valueText = "${settings.microBreakWorkMinutes} دقیقه",
+                    label = str.workMinutesLabel,
+                    valueText = str.minutesUnit(settings.microBreakWorkMinutes),
                     value = settings.microBreakWorkMinutes.toFloat(),
                     valueRange = 10f..45f,
                     steps = 6,
                     onValueChange = { v -> viewModel.updateSettings { it.copy(microBreakWorkMinutes = v.roundToInt()) } }
                 )
                 LabeledSlider(
-                    label = "مدت استراحت نگاه به دور",
-                    valueText = "${settings.microBreakDurationSeconds} ثانیه",
+                    label = str.breakDurationLabel,
+                    valueText = str.secondsUnit(settings.microBreakDurationSeconds),
                     value = settings.microBreakDurationSeconds.toFloat(),
                     valueRange = 15f..60f,
                     steps = 8,
@@ -428,15 +434,15 @@ private fun PaperShieldScreen(viewModel: EyeCareViewModel) {
                     onClick = { viewModel.resetMicroBreak() },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("ریست تایمر استراحت (فعلی: ${liveStatus.screenOnMinutes} دقیقه)")
+                    Text(str.resetBreakBtn(liveStatus.screenOnMinutes))
                 }
             }
 
             // 7. Per-App Auto-Pause
             FeatureToggleCard(
                 icon = Icons.Default.PauseCircleOutline,
-                title = "توقف خودکار در اپ‌های خاص (Per-App Pause)",
-                subtitle = "محو نرم فیلتر هنگام باز کردن گالری، دوربین یا یوتیوب",
+                title = str.perAppTitle,
+                subtitle = str.perAppSubtitle,
                 checked = settings.perAppAutoPauseEnabled,
                 onCheckedChange = { v ->
                     hasUsagePermission = ForegroundAppMonitor.hasUsageStatsPermission(context)
@@ -452,7 +458,7 @@ private fun PaperShieldScreen(viewModel: EyeCareViewModel) {
                         onClick = { context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("دادن دسترسی Usage Access")
+                        Text(str.grantUsageBtn)
                     }
                 }
                 var pkgText by remember(settings.excludedPackages) {
@@ -461,7 +467,7 @@ private fun PaperShieldScreen(viewModel: EyeCareViewModel) {
                 OutlinedTextField(
                     value = pkgText,
                     onValueChange = { pkgText = it },
-                    label = { Text("نام پکیج اپ‌های مستثنی (با کاما جدا کنید)") },
+                    label = { Text(str.excludedPackagesLabel) },
                     modifier = Modifier.fillMaxWidth(),
                     minLines = 2
                 )
@@ -476,15 +482,15 @@ private fun PaperShieldScreen(viewModel: EyeCareViewModel) {
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("ذخیره لیست اپ‌ها")
+                    Text(str.savePackagesBtn)
                 }
             }
 
             // 8. Smart Distance Guard
             FeatureToggleCard(
                 icon = Icons.Default.CameraFront,
-                title = "نگهبان فاصله گوشی (Distance Guard)",
-                subtitle = "بررسی دوره‌ای فاصله صورت با دوربین سلفی بدون ذخیره عکس",
+                title = str.distanceTitle,
+                subtitle = str.distanceSubtitle,
                 checked = settings.distanceGuardEnabled,
                 onCheckedChange = { v ->
                     if (v && !hasCameraPermission) {
@@ -495,8 +501,8 @@ private fun PaperShieldScreen(viewModel: EyeCareViewModel) {
                 }
             ) {
                 LabeledSlider(
-                    label = "فاصله زمانی هر بررسی (برای مصرف کم باتری)",
-                    valueText = "${settings.distanceCheckIntervalSeconds} ثانیه",
+                    label = str.distanceIntervalLabel,
+                    valueText = str.secondsUnit(settings.distanceCheckIntervalSeconds),
                     value = settings.distanceCheckIntervalSeconds.toFloat(),
                     valueRange = 15f..180f,
                     onValueChange = { v ->
@@ -504,7 +510,7 @@ private fun PaperShieldScreen(viewModel: EyeCareViewModel) {
                     }
                 )
                 LabeledSlider(
-                    label = "حساسیت نزدیکی صورت",
+                    label = str.distanceSensitivityLabel,
                     valueText = "${(settings.distanceFaceWidthThreshold * 100).roundToInt()}%",
                     value = settings.distanceFaceWidthThreshold,
                     valueRange = 0.28f..0.58f,
@@ -514,7 +520,7 @@ private fun PaperShieldScreen(viewModel: EyeCareViewModel) {
                 )
             }
 
-            // Xiaomi MIUI Tip Footer
+            // Quick Settings & Xiaomi Tip Footer
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                 shape = RoundedCornerShape(16.dp),
@@ -522,13 +528,13 @@ private fun PaperShieldScreen(viewModel: EyeCareViewModel) {
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Text(
-                        "نکته مخصوص گوشی‌های شیائومی (MIUI / HyperOS)",
+                        str.xiaomiTipTitle,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "برای اینکه سیستم سرویس پس‌زمینه را نبندد، در App Info گزینه Autostart را روشن و Battery Saver را روی No restrictions بگذارید. همچنین می‌توانید کاشی PaperShield را به نوار کنترل سنتر اضافه کنید.",
+                        str.xiaomiTipBody,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -542,6 +548,7 @@ private fun PaperShieldScreen(viewModel: EyeCareViewModel) {
 
 @Composable
 private fun MasterControlCard(
+    str: AppStrings,
     settings: EyeCareSettings,
     liveStatus: LiveEngineStatus,
     hasOverlayPermission: Boolean,
@@ -565,15 +572,18 @@ private fun MasterControlCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        if (liveStatus.serviceRunning) "محافظ چشم فعال است" else "محافظ چشم خاموش است",
+                        if (liveStatus.serviceRunning) str.statusActive else str.statusOff,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
                         if (liveStatus.pausedForApp != null) {
-                            "توقف موقت برای: ${liveStatus.pausedForApp}"
+                            "${str.pausedForPrefix}${liveStatus.pausedForApp}"
                         } else {
-                            "دمای رنگ فعلی: ${liveStatus.effectiveKelvin}K | شدت: ${(liveStatus.effectiveBlueLightAlpha * 100).roundToInt()}%"
+                            str.liveTempAndIntensity(
+                                liveStatus.effectiveKelvin,
+                                (liveStatus.effectiveBlueLightAlpha * 100).roundToInt()
+                            )
                         },
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -587,10 +597,10 @@ private fun MasterControlCard(
             if (!hasOverlayPermission && !accessibilityConnected) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = onRequestOverlay, modifier = Modifier.weight(1f)) {
-                        Text("فعال‌سازی مجوز Overlay")
+                        Text(str.grantOverlayBtn)
                     }
                     OutlinedButton(onClick = onRefreshPermissions) {
-                        Text("بررسی مجدد")
+                        Text(str.refreshBtn)
                     }
                 }
             }
@@ -600,16 +610,16 @@ private fun MasterControlCard(
                     onClick = onRequestAccessibility,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("فعال‌سازی روی نوتیفیکیشن و همه اپ‌ها (Accessibility)")
+                    Text(str.enableAccessibilityBtn)
                 }
                 Text(
-                    "در اندروید ۱۳+ شیائومی اگر گزینه Accessibility قفل بود، در App Info گزینه Allow restricted settings را بزنید.",
+                    str.xiaomiRestrictedHint,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onPrimaryContainer
                 )
             } else {
                 Text(
-                    "حالت لایه: Accessibility (فعال روی نوتیفیکیشن، کنترل سنتر و همه اپ‌ها)",
+                    str.accessibilityActiveBadge,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -619,13 +629,13 @@ private fun MasterControlCard(
                 val luxText = liveStatus.ambientLux?.let { "${it.roundToInt()} Lux" } ?: "—"
                 val paperPct = (liveStatus.effectivePaperGrain * 100).roundToInt()
                 Text(
-                    "بافت کاغذی: $paperPct%  •  نور محیط: $luxText  •  زمان صفحه: ${liveStatus.screenOnMinutes} دقیقه",
+                    str.liveStatsLine(paperPct, luxText, liveStatus.screenOnMinutes),
                     style = MaterialTheme.typography.labelMedium
                 )
             }
 
             InlineSwitchRow(
-                label = "شروع خودکار پس از روشن شدن گوشی (Auto-start)",
+                label = str.autoStartBoot,
                 checked = settings.autoStartOnBoot,
                 onCheckedChange = onToggleBoot
             )

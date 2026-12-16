@@ -1,23 +1,34 @@
 package com.papershield.eyecare.overlay
 
 import android.accessibilityservice.AccessibilityService
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.Handler
+import android.os.IBinder
 import android.os.Looper
 import android.view.Gravity
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import com.papershield.eyecare.data.SettingsRepository
 import com.papershield.eyecare.engine.ComputedFilterParams
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 /**
- * Coordinates the optional TYPE_ACCESSIBILITY_OVERLAY host so EyeCareOverlayService
- * can render above the notification shade, Control Center, keyboard, and apps that hide
- * standard TYPE_APPLICATION_OVERLAY windows on Android 12+.
+ * Coordinates the TYPE_ACCESSIBILITY_OVERLAY host and silently binds
+ * EyeCareOverlayService so the filter runs across notifications and all apps
+ * with zero persistent notification.
  */
 object EyeCareAccessibilityBridge {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -47,6 +58,17 @@ object EyeCareAccessibilityBridge {
             _connected.value = false
             mainHandler.post { connectionListener?.invoke(false) }
         }
+    }
+
+    fun bindEngine(): Boolean {
+        val svc = serviceInstance ?: return false
+        mainHandler.post { svc.bindEngineService() }
+        return true
+    }
+
+    fun unbindEngine() {
+        val svc = serviceInstance ?: return
+        mainHandler.post { svc.unbindEngineService() }
     }
 
     fun attachOverlay(): Boolean {
@@ -90,17 +112,51 @@ object EyeCareAccessibilityBridge {
 class EyeCareAccessibilityService : AccessibilityService() {
 
     private lateinit var windowManager: WindowManager
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     internal var overlayView: EyeCareOverlayView? = null
+    private var isEngineBound = false
+
+    private val engineConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) = Unit
+        override fun onServiceDisconnected(name: ComponentName?) {
+            isEngineBound = false
+        }
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         EyeCareAccessibilityBridge.onConnected(this)
+
+        // Auto-resume silently if masterEnabled was already active (e.g. after reboot)
+        scope.launch {
+            val settings = SettingsRepository(applicationContext).settingsFlow.first()
+            if (settings.masterEnabled) {
+                EyeCareAccessibilityBridge.bindEngine()
+            }
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
 
     override fun onInterrupt() = Unit
+
+    internal fun bindEngineService() {
+        if (isEngineBound) return
+        val intent = Intent(this, EyeCareOverlayService::class.java)
+            .setAction(EyeCareOverlayService.ACTION_START)
+        runCatching {
+            if (bindService(intent, engineConnection, Context.BIND_AUTO_CREATE)) {
+                isEngineBound = true
+            }
+        }
+    }
+
+    internal fun unbindEngineService() {
+        if (!isEngineBound) return
+        runCatching { unbindService(engineConnection) }
+        isEngineBound = false
+    }
 
     internal fun attachAccessibilityOverlay() {
         if (overlayView != null) return
@@ -135,13 +191,16 @@ class EyeCareAccessibilityService : AccessibilityService() {
         overlayView = null
     }
 
-    override fun onUnbind(intent: android.content.Intent?): Boolean {
+    override fun onUnbind(intent: Intent?): Boolean {
+        unbindEngineService()
         detachAccessibilityOverlay()
         EyeCareAccessibilityBridge.onDisconnected(this)
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
+        scope.cancel()
+        unbindEngineService()
         detachAccessibilityOverlay()
         EyeCareAccessibilityBridge.onDisconnected(this)
         super.onDestroy()

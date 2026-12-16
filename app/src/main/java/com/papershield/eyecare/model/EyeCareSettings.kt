@@ -1,18 +1,19 @@
 package com.papershield.eyecare.model
 
 data class EyeCareSettings(
-    // Master toggle
+    // Master toggle & language
     val masterEnabled: Boolean = false,
     val autoStartOnBoot: Boolean = false,
+    val appLanguage: String = "en",             // "en" (default) or "fa"
 
     // 1. Dynamic Circadian Blue Light Filter
     val blueLightEnabled: Boolean = true,
     val dynamicScheduleEnabled: Boolean = true,
-    val minBlueLightIntensity: Float = 0.12f,   // Baseline daytime floor (0f..0.85f)
-    val maxBlueLightIntensity: Float = 0.65f,   // Peak late-night ceiling (0f..0.85f)
-    val manualBlueLightIntensity: Float = 0.35f,// Used when dynamicScheduleEnabled == false
+    val minBlueLightIntensity: Float = 0.03f,   // Baseline daytime floor (3%)
+    val maxBlueLightIntensity: Float = 0.15f,   // Peak late-night ceiling (15%)
+    val manualBlueLightIntensity: Float = 0.10f,// Used when dynamicScheduleEnabled == false
     val colorTemperatureKelvin: Int = 2700,     // 1800K (deep amber) .. 5000K (gentle warm)
-    val amberRednessBias: Float = 0.65f,        // 0f (warm yellow) .. 1f (deep Xiaomi-like amber-red)
+    val amberRednessBias: Float = 0.60f,        // 0f (warm yellow) .. 1f (deep Xiaomi-like amber-red)
     val rampStartHour: Int = 18,                // 18:00 start increasing
     val rampPeakHour: Int = 23,                 // 23:00 reach max intensity
     val morningResetHour: Int = 7,              // 07:00 ease back to baseline
@@ -20,8 +21,8 @@ data class EyeCareSettings(
     // 2. Dynamic Paper-Like Mode (Grain + Soft Matte Contrast)
     val paperModeEnabled: Boolean = true,
     val paperDynamicBoost: Boolean = true,      // Scales paper feel higher toward night
-    val paperGrainIntensity: Float = 0.35f,     // 0f..1f (mapped internally to subtle 0..8% alpha)
-    val paperMatteSoftness: Float = 0.25f,      // 0f..1f warm sepia wash that tames harsh whites
+    val paperGrainIntensity: Float = 0.20f,     // 20% subtle paper grain
+    val paperMatteSoftness: Float = 0.02f,      // 2% warm cream matte wash
 
     // 3. Software DC Dimming / Anti-Flicker (useful on AMOLED & ultra-low night brightness)
     val dcDimmingEnabled: Boolean = false,

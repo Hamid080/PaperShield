@@ -1,22 +1,18 @@
 package com.papershield.eyecare.overlay
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.PixelFormat
+import android.os.Binder
 import android.os.Build
+import android.os.IBinder
 import android.provider.Settings
 import android.view.Gravity
 import android.view.WindowManager
-import androidx.core.app.NotificationCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
-import com.papershield.eyecare.R
 import com.papershield.eyecare.data.SettingsRepository
 import com.papershield.eyecare.engine.AmbientLightMonitor
 import com.papershield.eyecare.engine.CircadianCalculator
@@ -24,7 +20,6 @@ import com.papershield.eyecare.engine.DistanceGuardMonitor
 import com.papershield.eyecare.engine.ForegroundAppMonitor
 import com.papershield.eyecare.model.EyeCareSettings
 import com.papershield.eyecare.model.LiveEngineStatus
-import com.papershield.eyecare.ui.MainActivity
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -49,25 +44,26 @@ class EyeCareOverlayService : LifecycleService() {
         const val ACTION_STOP = "com.papershield.eyecare.STOP"
         const val ACTION_RESET_BREAK = "com.papershield.eyecare.RESET_BREAK"
 
-        private const val CHANNEL_ID = "papershield_service_channel"
-        private const val NOTIFICATION_ID = 2026
-
         fun start(context: Context) {
+            if (EyeCareAccessibilityBridge.bindEngine()) return
             val intent = Intent(context, EyeCareOverlayService::class.java).setAction(ACTION_START)
-            context.startForegroundService(intent)
+            runCatching { context.startService(intent) }
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, EyeCareOverlayService::class.java).setAction(ACTION_STOP)
-            context.startService(intent)
+            EyeCareAccessibilityBridge.unbindEngine()
+            EyeCareAccessibilityBridge.detachOverlay()
+            val intent = Intent(context, EyeCareOverlayService::class.java)
+            runCatching { context.stopService(intent) }
         }
 
         fun resetBreakTimer(context: Context) {
             val intent = Intent(context, EyeCareOverlayService::class.java).setAction(ACTION_RESET_BREAK)
-            context.startService(intent)
+            runCatching { context.startService(intent) }
         }
     }
 
+    private val localBinder = Binder()
     private lateinit var repository: SettingsRepository
     private lateinit var windowManager: WindowManager
     private var overlayView: EyeCareOverlayView? = null
@@ -115,9 +111,6 @@ class EyeCareOverlayService : LifecycleService() {
         repository = SettingsRepository(applicationContext)
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
 
-        createNotificationChannel()
-        startForeground(NOTIFICATION_ID, buildNotification())
-
         if (!Settings.canDrawOverlays(this) && !EyeCareAccessibilityBridge.isConnected()) {
             stopSelf()
             return
@@ -153,6 +146,11 @@ class EyeCareOverlayService : LifecycleService() {
 
         observeSettings()
         startMainLoops()
+    }
+
+    override fun onBind(intent: Intent): IBinder {
+        super.onBind(intent)
+        return localBinder
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -400,43 +398,6 @@ class EyeCareOverlayService : LifecycleService() {
                 tooCloseWarning = tooCloseWarning
             )
         }
-    }
-
-    private fun createNotificationChannel() {
-        val manager = getSystemService(NotificationManager::class.java)
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            "PaperShield Eye-Care Filter",
-            NotificationManager.IMPORTANCE_LOW
-        ).apply {
-            description = "Keeps the adaptive screen filter active in the background"
-            setShowBadge(false)
-        }
-        manager.createNotificationChannel(channel)
-    }
-
-    private fun buildNotification(): Notification {
-        val openIntent = PendingIntent.getActivity(
-            this,
-            0,
-            Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-        val stopIntent = PendingIntent.getService(
-            this,
-            1,
-            Intent(this, EyeCareOverlayService::class.java).setAction(ACTION_STOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_eye_care)
-            .setContentTitle("PaperShield فعال است")
-            .setContentText("فیلتر نور داینامیک و محافظت از چشم در حال اجراست")
-            .setOngoing(true)
-            .setContentIntent(openIntent)
-            .addAction(0, "توقف فیلتر", stopIntent)
-            .build()
     }
 
     override fun onDestroy() {
