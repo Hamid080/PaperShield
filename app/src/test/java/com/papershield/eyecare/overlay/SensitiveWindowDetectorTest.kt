@@ -51,6 +51,34 @@ class SensitiveWindowDetectorTest {
     }
 
     @Test
+    fun detectsSamsungAndGitHubAuthWindows() {
+        assertTrue(
+            SensitiveWindowDetector.isSensitiveWindow(
+                "com.samsung.android.biometrics.app.setting",
+                "com.samsung.android.biometrics.app.setting.BiometricPromptActivity"
+            )
+        )
+        assertTrue(
+            SensitiveWindowDetector.isSensitiveWindow(
+                "com.samsung.android.samsungpass",
+                "com.samsung.android.samsungpass.MainActivity"
+            )
+        )
+        assertTrue(
+            SensitiveWindowDetector.isSensitiveWindow(
+                "com.github.android",
+                "com.github.android.auth.TwoFactorAuthActivity"
+            )
+        )
+        assertFalse(
+            SensitiveWindowDetector.isSensitiveWindow(
+                "com.github.android",
+                "com.github.android.ui.main.MainActivity"
+            )
+        )
+    }
+
+    @Test
     fun doesNotHideOnRegularAppsOrNotificationShade() {
         assertFalse(
             SensitiveWindowDetector.isSensitiveWindow(

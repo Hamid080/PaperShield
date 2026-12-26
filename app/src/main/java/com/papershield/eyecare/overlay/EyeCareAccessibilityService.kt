@@ -110,7 +110,7 @@ object EyeCareAccessibilityBridge {
 
     fun setPausedSmoothly(paused: Boolean): Boolean {
         val svc = serviceInstance ?: return false
-        mainHandler.post { svc.overlayView?.setPausedSmoothly(paused) }
+        mainHandler.post { svc.setPausedForApp(paused) }
         return true
     }
 
@@ -130,6 +130,7 @@ class EyeCareAccessibilityService : AccessibilityService() {
 
     private var autoHideOnSensitivePrompts = true
     private var hiddenForSensitivePkg: String? = null
+    private var pausedForApp = false
     private var lastParams: ComputedFilterParams? = null
     private var lastBlinkOpacity: Float = 0.35f
     private var lastBreakDue: Boolean = false
@@ -191,13 +192,27 @@ class EyeCareAccessibilityService : AccessibilityService() {
         if (pkg != null) {
             // Fully detach the window so InputFlinger never sets FLAG_WINDOW_IS_OBSCURED
             detachAccessibilityOverlay()
-        } else if (isEngineBound && lastParams != null) {
+        } else if (!pausedForApp && isEngineBound && lastParams != null) {
             attachAccessibilityOverlay()
             lastParams?.let { p ->
                 overlayView?.updateFilter(p, lastBlinkOpacity, lastBreakDue, lastTooClose)
             }
         }
         EyeCareAccessibilityBridge.notifySensitiveHidden(pkg)
+    }
+
+    internal fun setPausedForApp(paused: Boolean) {
+        if (pausedForApp == paused) return
+        pausedForApp = paused
+        if (paused) {
+            // Detach completely so apps using filterTouchesWhenObscured accept touches
+            detachAccessibilityOverlay()
+        } else if (hiddenForSensitivePkg == null && isEngineBound && lastParams != null) {
+            attachAccessibilityOverlay()
+            lastParams?.let { p ->
+                overlayView?.updateFilter(p, lastBlinkOpacity, lastBreakDue, lastTooClose)
+            }
+        }
     }
 
     internal fun bindEngineService() {
@@ -227,14 +242,14 @@ class EyeCareAccessibilityService : AccessibilityService() {
         lastBlinkOpacity = blinkOpacity
         lastBreakDue = breakDue
         lastTooClose = tooClose
-        // Never re-attach while hidden over a Google/system security prompt
-        if (hiddenForSensitivePkg != null) return
+        // Never re-attach while hidden over a Google/system security prompt or excluded app
+        if (hiddenForSensitivePkg != null || pausedForApp) return
         attachAccessibilityOverlay()
         overlayView?.updateFilter(params, blinkOpacity, breakDue, tooClose)
     }
 
     internal fun attachAccessibilityOverlay() {
-        if (overlayView != null || hiddenForSensitivePkg != null) return
+        if (overlayView != null || hiddenForSensitivePkg != null || pausedForApp) return
         val view = EyeCareOverlayView(this)
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -270,6 +285,7 @@ class EyeCareAccessibilityService : AccessibilityService() {
         unbindEngineService()
         detachAccessibilityOverlay()
         hiddenForSensitivePkg = null
+        pausedForApp = false
         lastParams = null
         EyeCareAccessibilityBridge.onDisconnected(this)
         return super.onUnbind(intent)
@@ -280,6 +296,7 @@ class EyeCareAccessibilityService : AccessibilityService() {
         unbindEngineService()
         detachAccessibilityOverlay()
         hiddenForSensitivePkg = null
+        pausedForApp = false
         lastParams = null
         EyeCareAccessibilityBridge.onDisconnected(this)
         super.onDestroy()

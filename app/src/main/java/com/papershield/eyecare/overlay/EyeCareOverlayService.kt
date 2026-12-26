@@ -201,13 +201,13 @@ class EyeCareOverlayService : LifecycleService() {
         if (EyeCareAccessibilityBridge.isConnected()) {
             detachStandardOverlay()
             EyeCareAccessibilityBridge.attachOverlay()
-        } else if (hiddenForSensitivePkg == null && Settings.canDrawOverlays(this)) {
+        } else if (hiddenForSensitivePkg == null && pausedForApp == null && Settings.canDrawOverlays(this)) {
             attachStandardOverlay()
         }
     }
 
     private fun attachStandardOverlay() {
-        if (overlayView != null || hiddenForSensitivePkg != null || !Settings.canDrawOverlays(this)) return
+        if (overlayView != null || hiddenForSensitivePkg != null || pausedForApp != null || !Settings.canDrawOverlays(this)) return
         val view = EyeCareOverlayView(this)
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -342,7 +342,11 @@ class EyeCareOverlayService : LifecycleService() {
                             pausedForApp = nextPaused
                             pauseChanged = true
                             if (!EyeCareAccessibilityBridge.setPausedSmoothly(shouldPause)) {
-                                overlayView?.setPausedSmoothly(shouldPause)
+                                if (shouldPause) {
+                                    detachStandardOverlay()
+                                } else {
+                                    attachStandardOverlay()
+                                }
                             }
                         }
                     }
@@ -450,7 +454,7 @@ class EyeCareOverlayService : LifecycleService() {
         )
         if (usingAccessibility) {
             detachStandardOverlay()
-        } else if (hiddenForSensitivePkg == null) {
+        } else if (hiddenForSensitivePkg == null && pausedForApp == null) {
             attachStandardOverlay()
             overlayView?.updateFilter(
                 newParams = computed,

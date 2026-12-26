@@ -1,7 +1,7 @@
 package com.papershield.eyecare.overlay
 
 /**
- * Identifies system/Google security prompts, permission dialogs, package installers,
+ * Identifies system/Google/Samsung security prompts, permission dialogs, package installers,
  * and authentication windows that reject touches when obscured by a screen overlay
  * (Android tapjacking protection: FLAG_WINDOW_IS_OBSCURED / filterTouchesWhenObscured).
  *
@@ -18,10 +18,19 @@ object SensitiveWindowDetector {
         "com.miui.packageinstaller",
         "com.google.android.gsf",
         "com.android.vpndialogs",
-        "com.android.credentialmanager"
+        "com.android.credentialmanager",
+        // Samsung One UI security, biometric, passkey, and installer packages
+        "com.samsung.android.biometrics.app.setting",
+        "com.samsung.android.authfw",
+        "com.samsung.android.samsungpass",
+        "com.samsung.android.samsungpassautofill",
+        "com.samsung.android.fido",
+        "com.samsung.android.spay",
+        "com.samsung.android.packageinstaller",
+        "com.samsung.android.permissioncontroller"
     )
 
-    private val gmsKeywords = listOf(
+    private val authKeywords = listOf(
         "auth",
         "prompt",
         "consent",
@@ -49,6 +58,27 @@ object SensitiveWindowDetector {
         "security",
         "biometric",
         "dialog"
+    )
+
+    private val githubKeywords = listOf(
+        "auth",
+        "login",
+        "signin",
+        "sign_in",
+        "oauth",
+        "twofactor",
+        "2fa",
+        "totp",
+        "passkey",
+        "webauthn",
+        "sudo",
+        "verif",
+        "device",
+        "prompt",
+        "consent",
+        "confirm",
+        "security",
+        "biometric"
     )
 
     private val systemUiKeywords = listOf(
@@ -104,13 +134,19 @@ object SensitiveWindowDetector {
 
         return when (pkg) {
             "com.google.android.gms", "com.google.android.gms.ui" ->
-                cls.isNotEmpty() && gmsKeywords.any { cls.contains(it) }
+                cls.isNotEmpty() && authKeywords.any { cls.contains(it) }
+
+            "com.github.android" ->
+                cls.isNotEmpty() && githubKeywords.any { cls.contains(it) }
 
             "com.android.systemui" ->
                 cls.isNotEmpty() && systemUiKeywords.any { cls.contains(it) }
 
             "com.miui.securitycenter" ->
                 cls.isNotEmpty() && miuiSecurityKeywords.any { cls.contains(it) }
+
+            "com.sec.android.app.samsungapps" ->
+                cls.contains("install") || cls.contains("perm") || cls.contains("dialog")
 
             "com.android.settings" ->
                 cls.contains("biometric") ||
