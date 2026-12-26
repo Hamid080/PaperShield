@@ -4,6 +4,7 @@ data class EyeCareSettings(
     // Master toggle & language
     val masterEnabled: Boolean = false,
     val autoStartOnBoot: Boolean = false,
+    val autoHideOnSensitivePrompts: Boolean = true,
     val appLanguage: String = "en",             // "en" (default) or "fa"
 
     // 1. Dynamic Circadian Blue Light Filter

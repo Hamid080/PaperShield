@@ -11,6 +11,7 @@ import android.os.IBinder
 import android.provider.Settings
 import android.view.Gravity
 import android.view.WindowManager
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import com.papershield.eyecare.data.SettingsRepository
@@ -44,6 +45,9 @@ class EyeCareOverlayService : LifecycleService() {
         const val ACTION_STOP = "com.papershield.eyecare.STOP"
         const val ACTION_RESET_BREAK = "com.papershield.eyecare.RESET_BREAK"
 
+        @Volatile
+        private var activeInstance: EyeCareOverlayService? = null
+
         fun start(context: Context) {
             if (EyeCareAccessibilityBridge.bindEngine()) return
             val intent = Intent(context, EyeCareOverlayService::class.java).setAction(ACTION_START)
@@ -58,6 +62,12 @@ class EyeCareOverlayService : LifecycleService() {
         }
 
         fun resetBreakTimer(context: Context) {
+            val instance = activeInstance
+            if (instance != null) {
+                instance.resetMicroBreakState()
+                instance.recomputeAndRender()
+                return
+            }
             val intent = Intent(context, EyeCareOverlayService::class.java).setAction(ACTION_RESET_BREAK)
             runCatching { context.startService(intent) }
         }
@@ -78,6 +88,7 @@ class EyeCareOverlayService : LifecycleService() {
     private var breakDue: Boolean = false
     private var breakRemainingSeconds: Int = 0
     private var pausedForApp: String? = null
+    private var hiddenForSensitivePkg: String? = null
     private var tooCloseWarning: Boolean = false
 
     private var blinkJob: Job? = null
@@ -108,6 +119,7 @@ class EyeCareOverlayService : LifecycleService() {
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance = this
         repository = SettingsRepository(applicationContext)
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
 
@@ -119,11 +131,24 @@ class EyeCareOverlayService : LifecycleService() {
         EyeCareAccessibilityBridge.setConnectionListener { connected ->
             if (connected) {
                 detachStandardOverlay()
+                EyeCareAccessibilityBridge.setAutoHideOnSensitivePrompts(
+                    currentSettings.autoHideOnSensitivePrompts
+                )
                 EyeCareAccessibilityBridge.attachOverlay()
-            } else if (Settings.canDrawOverlays(this)) {
-                attachStandardOverlay()
+            } else {
+                hiddenForSensitivePkg = null
+                if (Settings.canDrawOverlays(this)) {
+                    attachStandardOverlay()
+                }
             }
             recomputeAndRender()
+        }
+
+        EyeCareAccessibilityBridge.setSensitiveHiddenListener { pkg ->
+            if (hiddenForSensitivePkg != pkg) {
+                hiddenForSensitivePkg = pkg
+                updateRuntimeStatusOnly()
+            }
         }
 
         ensureActiveOverlayAttached()
@@ -134,12 +159,14 @@ class EyeCareOverlayService : LifecycleService() {
         }
         distanceMonitor = DistanceGuardMonitor(this, this)
 
-        registerReceiver(
+        ContextCompat.registerReceiver(
+            this,
             screenReceiver,
             IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_ON)
                 addAction(Intent.ACTION_SCREEN_OFF)
-            }
+            },
+            ContextCompat.RECEIVER_NOT_EXPORTED
         )
 
         EyeCareRuntimeState.update { it.copy(serviceRunning = true) }
@@ -174,13 +201,13 @@ class EyeCareOverlayService : LifecycleService() {
         if (EyeCareAccessibilityBridge.isConnected()) {
             detachStandardOverlay()
             EyeCareAccessibilityBridge.attachOverlay()
-        } else if (Settings.canDrawOverlays(this)) {
+        } else if (hiddenForSensitivePkg == null && Settings.canDrawOverlays(this)) {
             attachStandardOverlay()
         }
     }
 
     private fun attachStandardOverlay() {
-        if (overlayView != null || !Settings.canDrawOverlays(this)) return
+        if (overlayView != null || hiddenForSensitivePkg != null || !Settings.canDrawOverlays(this)) return
         val view = EyeCareOverlayView(this)
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -193,6 +220,10 @@ class EyeCareOverlayService : LifecycleService() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
+            // Stay under Android 12+'s MAXIMUM_OBSCURING_OPACITY_FOR_TOUCH (0.8f)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                alpha = 0.78f
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
@@ -217,6 +248,9 @@ class EyeCareOverlayService : LifecycleService() {
         lifecycleScope.launch {
             repository.settingsFlow.collect { settings ->
                 currentSettings = settings
+                EyeCareAccessibilityBridge.setAutoHideOnSensitivePrompts(
+                    settings.autoHideOnSensitivePrompts
+                )
 
                 if (settings.ambientAdaptiveEnabled && isScreenOn) {
                     ambientMonitor?.start()
@@ -257,6 +291,9 @@ class EyeCareOverlayService : LifecycleService() {
                 if (!isScreenOn) continue
                 tickCount++
 
+                val prevScreenOnMinutes = continuousScreenOnSeconds / 60
+                val prevBreakDue = breakDue
+
                 // 20-20-20 Micro-Break Tracker
                 if (currentSettings.microBreakEnabled) {
                     if (breakDue) {
@@ -275,19 +312,47 @@ class EyeCareOverlayService : LifecycleService() {
                     }
                 }
 
-                // Per-App Auto-Pause (check every 2 seconds)
-                if (currentSettings.perAppAutoPauseEnabled && tickCount % 2 == 0) {
+                var pauseChanged = false
+                val usingAccessibility = EyeCareAccessibilityBridge.isConnected()
+                val shouldPollFg = tickCount % 2 == 0 && (
+                    currentSettings.perAppAutoPauseEnabled ||
+                        (!usingAccessibility && currentSettings.autoHideOnSensitivePrompts)
+                    )
+
+                if (shouldPollFg) {
                     val fgPkg = ForegroundAppMonitor.getCurrentForegroundPackage(this@EyeCareOverlayService)
-                    val shouldPause = fgPkg != null && currentSettings.excludedPackages.contains(fgPkg)
-                    pausedForApp = if (shouldPause) fgPkg else null
-                    if (!EyeCareAccessibilityBridge.setPausedSmoothly(shouldPause)) {
-                        overlayView?.setPausedSmoothly(shouldPause)
+
+                    if (!usingAccessibility && currentSettings.autoHideOnSensitivePrompts) {
+                        val sensitive = fgPkg.takeIf { SensitiveWindowDetector.isSensitivePackage(it) }
+                        if (hiddenForSensitivePkg != sensitive) {
+                            hiddenForSensitivePkg = sensitive
+                            if (sensitive != null) {
+                                detachStandardOverlay()
+                            } else {
+                                attachStandardOverlay()
+                            }
+                            pauseChanged = true
+                        }
+                    }
+
+                    if (currentSettings.perAppAutoPauseEnabled) {
+                        val shouldPause = fgPkg != null && currentSettings.excludedPackages.contains(fgPkg)
+                        val nextPaused = if (shouldPause) fgPkg else null
+                        if (pausedForApp != nextPaused) {
+                            pausedForApp = nextPaused
+                            pauseChanged = true
+                            if (!EyeCareAccessibilityBridge.setPausedSmoothly(shouldPause)) {
+                                overlayView?.setPausedSmoothly(shouldPause)
+                            }
+                        }
                     }
                 }
 
-                // Refresh Circadian & Status every 15 seconds (or immediately during break countdown)
-                if (tickCount % 15 == 0 || breakDue || tickCount % 2 == 0) {
+                val minuteChanged = (continuousScreenOnSeconds / 60) != prevScreenOnMinutes
+                if (pauseChanged || prevBreakDue != breakDue || breakDue || tickCount % 30 == 0) {
                     recomputeAndRender()
+                } else if (minuteChanged) {
+                    updateRuntimeStatusOnly()
                 }
             }
         }
@@ -300,7 +365,7 @@ class EyeCareOverlayService : LifecycleService() {
             while (isActive) {
                 val waitMs = currentSettings.blinkIntervalSeconds.coerceIn(4, 20) * 1_000L
                 delay(waitMs)
-                if (isScreenOn && pausedForApp == null) {
+                if (isScreenOn && pausedForApp == null && hiddenForSensitivePkg == null) {
                     if (!EyeCareAccessibilityBridge.triggerBlinkPulse()) {
                         overlayView?.triggerBlinkPulse()
                     }
@@ -358,6 +423,20 @@ class EyeCareOverlayService : LifecycleService() {
         breakRemainingSeconds = 0
     }
 
+    private fun updateRuntimeStatusOnly() {
+        EyeCareRuntimeState.update {
+            it.copy(
+                serviceRunning = true,
+                usingAccessibilityOverlay = EyeCareAccessibilityBridge.isConnected(),
+                pausedForApp = hiddenForSensitivePkg ?: pausedForApp,
+                screenOnMinutes = continuousScreenOnSeconds / 60,
+                breakDue = breakDue,
+                breakRemainingSeconds = breakRemainingSeconds,
+                tooCloseWarning = tooCloseWarning
+            )
+        }
+    }
+
     private fun recomputeAndRender() {
         val computed = CircadianCalculator.computeFilterParams(
             settings = currentSettings,
@@ -371,7 +450,7 @@ class EyeCareOverlayService : LifecycleService() {
         )
         if (usingAccessibility) {
             detachStandardOverlay()
-        } else {
+        } else if (hiddenForSensitivePkg == null) {
             attachStandardOverlay()
             overlayView?.updateFilter(
                 newParams = computed,
@@ -391,7 +470,7 @@ class EyeCareOverlayService : LifecycleService() {
                 effectivePaperMatte = computed.paperMatteAlpha,
                 effectiveExtraDim = computed.extraDimAlpha,
                 ambientLux = currentLux,
-                pausedForApp = pausedForApp,
+                pausedForApp = hiddenForSensitivePkg ?: pausedForApp,
                 screenOnMinutes = continuousScreenOnSeconds / 60,
                 breakDue = breakDue,
                 breakRemainingSeconds = breakRemainingSeconds,
@@ -402,12 +481,16 @@ class EyeCareOverlayService : LifecycleService() {
 
     override fun onDestroy() {
         super.onDestroy()
+        if (activeInstance === this) {
+            activeInstance = null
+        }
         blinkJob?.cancel()
         distanceJob?.cancel()
         ambientMonitor?.stop()
         distanceMonitor?.shutdown()
         runCatching { unregisterReceiver(screenReceiver) }
         EyeCareAccessibilityBridge.setConnectionListener(null)
+        EyeCareAccessibilityBridge.setSensitiveHiddenListener(null)
         EyeCareAccessibilityBridge.detachOverlay()
         detachStandardOverlay()
         EyeCareRuntimeState.update { LiveEngineStatus(serviceRunning = false) }

@@ -17,13 +17,14 @@ import com.papershield.eyecare.engine.PaperTextureGenerator
  * 1. Dynamic warm blue-light filter tint
  * 2. Paper-like matte wash + procedural micro-grain shader
  * 3. Software DC dimming / extra-dim black layer
- * 4. Subtle top-edge blink pulse cue
+ * 4. Subtle top-edge blink pulse cue (zero per-frame allocations)
  * 5. Soft edge vignette for 20-20-20 break & Distance Guard alerts
  */
 class EyeCareOverlayView(context: Context) : View(context) {
 
     private var params: ComputedFilterParams? = null
     private var pausedFadeMultiplier: Float = 1f // 1f active, 0f smoothly faded out for excluded app
+    private var targetPaused: Boolean = false
     private var blinkPulseFraction: Float = 0f
     private var blinkCueOpacity: Float = 0.35f
     private var showBreakGlow: Boolean = false
@@ -37,7 +38,15 @@ class EyeCareOverlayView(context: Context) : View(context) {
     private val extraDimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.BLACK
     }
-    private val blinkCuePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val blinkBandHeight = 18f * resources.displayMetrics.density
+    private val blinkCuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        shader = LinearGradient(
+            0f, 0f, 0f, blinkBandHeight,
+            Color.rgb(255, 168, 112),
+            Color.TRANSPARENT,
+            Shader.TileMode.CLAMP
+        )
+    }
     private val alertEdgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
     }
@@ -59,8 +68,9 @@ class EyeCareOverlayView(context: Context) : View(context) {
     }
 
     fun setPausedSmoothly(paused: Boolean) {
+        if (targetPaused == paused) return
+        targetPaused = paused
         val target = if (paused) 0f else 1f
-        if (pausedFadeMultiplier == target) return
         fadeAnimator?.cancel()
         fadeAnimator = ValueAnimator.ofFloat(pausedFadeMultiplier, target).apply {
             duration = 380L
@@ -125,17 +135,11 @@ class EyeCareOverlayView(context: Context) : View(context) {
             canvas.drawRect(0f, 0f, w, h, extraDimPaint)
         }
 
-        // 5. Subtle Blink Cue (soft warm gradient band along top edge)
+        // 5. Subtle Blink Cue (reuses cached gradient shader)
         if (blinkPulseFraction > 0.01f && m > 0.2f) {
-            val bandHeight = (18f * resources.displayMetrics.density)
             val pulseAlpha = (blinkPulseFraction * blinkCueOpacity * 180f).toInt().coerceIn(0, 180)
-            blinkCuePaint.shader = LinearGradient(
-                0f, 0f, 0f, bandHeight,
-                Color.argb(pulseAlpha, 255, 168, 112),
-                Color.TRANSPARENT,
-                Shader.TileMode.CLAMP
-            )
-            canvas.drawRect(0f, 0f, w, bandHeight, blinkCuePaint)
+            blinkCuePaint.alpha = pulseAlpha
+            canvas.drawRect(0f, 0f, w, blinkBandHeight, blinkCuePaint)
         }
 
         // 6. Non-intrusive Edge Alert for 20-20-20 Break or Distance Guard

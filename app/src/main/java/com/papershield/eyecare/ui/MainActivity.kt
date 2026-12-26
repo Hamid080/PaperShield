@@ -52,6 +52,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,6 +66,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.papershield.eyecare.engine.ForegroundAppMonitor
 import com.papershield.eyecare.model.EyeCareSettings
@@ -107,6 +111,22 @@ private fun PaperShieldScreen(viewModel: EyeCareViewModel) {
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
                 PackageManager.PERMISSION_GRANTED
         )
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasOverlayPermission = Settings.canDrawOverlays(context)
+                hasUsagePermission = ForegroundAppMonitor.hasUsageStatsPermission(context)
+                hasWriteSettings = Settings.System.canWrite(context)
+                hasCameraPermission = ContextCompat.checkSelfPermission(
+                    context, Manifest.permission.CAMERA
+                ) == PackageManager.PERMISSION_GRANTED
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
@@ -190,6 +210,9 @@ private fun PaperShieldScreen(viewModel: EyeCareViewModel) {
                 },
                 onToggleBoot = { checked ->
                     viewModel.updateSettings { it.copy(autoStartOnBoot = checked) }
+                },
+                onToggleAutoHidePrompts = { checked ->
+                    viewModel.updateSettings { it.copy(autoHideOnSensitivePrompts = checked) }
                 }
             )
 
@@ -243,17 +266,39 @@ private fun PaperShieldScreen(viewModel: EyeCareViewModel) {
                         valueRange = 14f..21f,
                         steps = 6,
                         onValueChange = { v ->
-                            viewModel.updateSettings { it.copy(rampStartHour = v.roundToInt()) }
+                            val newStart = v.roundToInt()
+                            viewModel.updateSettings {
+                                it.copy(
+                                    rampStartHour = newStart,
+                                    rampPeakHour = maxOf(it.rampPeakHour, newStart + 1).coerceAtMost(23)
+                                )
+                            }
                         }
                     )
                     LabeledSlider(
                         label = str.rampPeakHour,
                         valueText = "${settings.rampPeakHour}:00",
                         value = settings.rampPeakHour.toFloat(),
-                        valueRange = 20f..23f,
-                        steps = 2,
+                        valueRange = 19f..23f,
+                        steps = 3,
                         onValueChange = { v ->
-                            viewModel.updateSettings { it.copy(rampPeakHour = v.roundToInt()) }
+                            val newPeak = v.roundToInt()
+                            viewModel.updateSettings {
+                                it.copy(
+                                    rampPeakHour = newPeak,
+                                    rampStartHour = minOf(it.rampStartHour, newPeak - 1).coerceAtLeast(14)
+                                )
+                            }
+                        }
+                    )
+                    LabeledSlider(
+                        label = str.morningResetHour,
+                        valueText = "${settings.morningResetHour}:00",
+                        value = settings.morningResetHour.toFloat(),
+                        valueRange = 4f..10f,
+                        steps = 5,
+                        onValueChange = { v ->
+                            viewModel.updateSettings { it.copy(morningResetHour = v.roundToInt()) }
                         }
                     )
                 } else {
@@ -557,7 +602,8 @@ private fun MasterControlCard(
     onRequestOverlay: () -> Unit,
     onRequestAccessibility: () -> Unit,
     onToggleMaster: (Boolean) -> Unit,
-    onToggleBoot: (Boolean) -> Unit
+    onToggleBoot: (Boolean) -> Unit,
+    onToggleAutoHidePrompts: (Boolean) -> Unit
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
@@ -633,6 +679,12 @@ private fun MasterControlCard(
                     style = MaterialTheme.typography.labelMedium
                 )
             }
+
+            InlineSwitchRow(
+                label = str.autoHidePromptsLabel,
+                checked = settings.autoHideOnSensitivePrompts,
+                onCheckedChange = onToggleAutoHidePrompts
+            )
 
             InlineSwitchRow(
                 label = str.autoStartBoot,

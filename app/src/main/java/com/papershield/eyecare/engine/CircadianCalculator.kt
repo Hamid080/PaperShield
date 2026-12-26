@@ -1,12 +1,10 @@
 package com.papershield.eyecare.engine
 
-import android.graphics.Color
 import com.papershield.eyecare.model.EyeCareSettings
 import java.util.Calendar
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.ln
-import kotlin.math.pow
 
 data class ComputedFilterParams(
     val circadianFactor: Float,
@@ -22,44 +20,71 @@ data class ComputedFilterParams(
 object CircadianCalculator {
 
     /**
+     * Pure-JVM ARGB pack identical to android.graphics.Color.rgb(r, g, b).
+     */
+    private fun rgb(r: Int, g: Int, b: Int): Int {
+        return (0xFF shl 24) or
+            (r.coerceIn(0, 255) shl 16) or
+            (g.coerceIn(0, 255) shl 8) or
+            b.coerceIn(0, 255)
+    }
+
+    /**
      * Returns a smooth circadian progress factor in [0f, 1f]:
      * - 0f during daytime (baseline floor)
      * - Smooth cosine ramp from rampStartHour -> rampPeakHour
-     * - 1f during late night until morningResetHour - 1h
-     * - Smooth ease-out back to 0f over the hour leading up to morningResetHour
+     * - 1f during late night until morningResetHour - 1.5h
+     * - Smooth ease-out back to 0f over the 1.5h leading up to morningResetHour
+     *   (handles near-midnight reset hours and rampStartHour >= rampPeakHour safely)
      */
     fun computeCircadianFactor(
         settings: EyeCareSettings,
         now: Calendar = Calendar.getInstance()
     ): Float {
         val currentHour = now.get(Calendar.HOUR_OF_DAY) + now.get(Calendar.MINUTE) / 60f
-        val start = settings.rampStartHour.toFloat()
-        val peak = settings.rampPeakHour.toFloat()
-        val morning = settings.morningResetHour.toFloat()
-        val morningEaseStart = (morning - 1.5f).coerceAtLeast(0f)
+        val start = settings.rampStartHour.coerceIn(0, 22).toFloat()
+        val peak = settings.rampPeakHour.coerceIn(0, 23).toFloat().coerceAtLeast(start + 1f).coerceAtMost(24f)
+        val morning = settings.morningResetHour.coerceIn(0, 12).toFloat()
+        val easeDuration = 1.5f
+        val morningEaseStart = (morning - easeDuration + 24f) % 24f
 
-        // Helper for smooth cosine easing in [0, 1]
         fun smoothStep(t: Float): Float {
             val c = t.coerceIn(0f, 1f)
             return ((1.0 - cos(c * PI)) / 2.0).toFloat()
         }
 
-        return when {
-            // Evening ramp-up
-            peak > start && currentHour in start..peak -> {
-                val progress = (currentHour - start) / (peak - start)
-                smoothStep(progress)
+        // Check if currentHour falls inside [windowStart, windowEnd) with midnight wrap-around
+        fun inWrappedWindow(h: Float, windowStart: Float, windowEnd: Float): Float? {
+            return if (windowStart < windowEnd) {
+                if (h in windowStart..windowEnd) (h - windowStart) / (windowEnd - windowStart) else null
+            } else {
+                val span = (24f - windowStart) + windowEnd
+                when {
+                    h >= windowStart -> (h - windowStart) / span
+                    h <= windowEnd -> (24f - windowStart + h) / span
+                    else -> null
+                }
             }
-            // Late night plateau (peak -> midnight -> morningEaseStart)
-            currentHour >= peak || currentHour < morningEaseStart -> 1f
-            // Early morning gentle ease-out
-            currentHour in morningEaseStart..morning -> {
-                val progress = (currentHour - morningEaseStart) / (morning - morningEaseStart).coerceAtLeast(0.1f)
-                1f - smoothStep(progress)
-            }
-            // Daytime baseline
-            else -> 0f
         }
+
+        // 1. Evening ramp-up (start -> peak)
+        inWrappedWindow(currentHour, start, peak)?.let { progress ->
+            return smoothStep(progress)
+        }
+
+        // 2. Early morning ease-out (morningEaseStart -> morning)
+        inWrappedWindow(currentHour, morningEaseStart, morning)?.let { progress ->
+            return 1f - smoothStep(progress)
+        }
+
+        // 3. Late night plateau (peak -> morningEaseStart)
+        val normalizedPeak = peak % 24f
+        if (inWrappedWindow(currentHour, normalizedPeak, morningEaseStart) != null) {
+            return 1f
+        }
+
+        // 4. Daytime baseline
+        return 0f
     }
 
     fun computeFilterParams(
@@ -73,7 +98,6 @@ object CircadianCalculator {
             1f
         }
 
-        // Ambient light modifier
         var darkRoomExtra = 0f
         var sunEaseMultiplier = 1f
         if (settings.ambientAdaptiveEnabled && ambientLux != null) {
@@ -86,7 +110,6 @@ object CircadianCalculator {
             }
         }
 
-        // 1. Blue Light Intensity & Effective Kelvin
         val rawBlueIntensity = if (!settings.blueLightEnabled) {
             0f
         } else if (settings.dynamicScheduleEnabled) {
@@ -100,7 +123,6 @@ object CircadianCalculator {
         val effectiveBlueAlpha = ((rawBlueIntensity + darkRoomExtra * 0.5f) * sunEaseMultiplier)
             .coerceIn(0f, 0.85f)
 
-        // Dynamically shift Kelvin from ~5200K in daytime down to user's target Kelvin at night
         val daytimeKelvin = 5200
         val targetKelvin = settings.colorTemperatureKelvin.coerceIn(1800, 5000)
         val effectiveKelvin = if (settings.dynamicScheduleEnabled) {
@@ -109,7 +131,6 @@ object CircadianCalculator {
             targetKelvin
         }
 
-        // 2. Paper-Like Mode (Grain + Matte Sepia Softness)
         val paperMultiplier = if (settings.paperDynamicBoost && settings.dynamicScheduleEnabled) {
             0.35f + 0.65f * factor
         } else {
@@ -129,7 +150,6 @@ object CircadianCalculator {
             0f
         }
 
-        // 3. Software DC Dimming / Extra Dim
         val effectiveExtraDim = if (settings.dcDimmingEnabled) {
             (settings.extraDimIntensity + darkRoomExtra * 0.25f).coerceIn(0f, 0.82f)
         } else {
@@ -150,8 +170,6 @@ object CircadianCalculator {
 
     /**
      * Converts color temperature in Kelvin (1800K..5500K) to a soothing amber-red RGB tint.
-     * Suppresses both blue and excess green channels according to [rednessBias] so the overlay
-     * closely resembles Xiaomi Reading Mode / f.lux instead of looking harsh yellow.
      */
     fun kelvinToWarmFilterColor(kelvin: Int, rednessBias: Float = 0.65f): Int {
         val temp = kelvin.coerceIn(1500, 6500) / 100.0
@@ -164,15 +182,13 @@ object CircadianCalculator {
             (138.5177312231 * ln(temp - 10.0) - 305.0447927307).coerceIn(0.0, 255.0)
         }
 
-        // Pull green down as rednessBias rises: 0.85x (warm paper) -> 0.28x (deep reddish amber)
         val greenFactor = 0.85 - (0.57 * bias)
         val adjustedGreen = (baseGreen * greenFactor).coerceIn(0.0, 220.0)
 
-        // Strongly attenuate blue to avoid muddy yellow-grey washout
         val blueFactor = (0.28 - (0.23 * bias)).coerceAtLeast(0.0)
-        val adjustedBlue = (baseBlue * blueFactor).pow(1.0).coerceIn(0.0, 90.0)
+        val adjustedBlue = (baseBlue * blueFactor).coerceIn(0.0, 90.0)
 
-        return Color.rgb(red.toInt(), adjustedGreen.toInt(), adjustedBlue.toInt())
+        return rgb(red.toInt(), adjustedGreen.toInt(), adjustedBlue.toInt())
     }
 
     /**
@@ -183,6 +199,6 @@ object CircadianCalculator {
         val r = (232f - 8f * bias).toInt()
         val g = (214f - 32f * bias).toInt()
         val b = (194f - 32f * bias).toInt()
-        return Color.rgb(r, g, b)
+        return rgb(r, g, b)
     }
 }

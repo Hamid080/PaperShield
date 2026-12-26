@@ -36,6 +36,8 @@ object EyeCareAccessibilityBridge {
     private var serviceInstance: EyeCareAccessibilityService? = null
     @Volatile
     private var connectionListener: ((Boolean) -> Unit)? = null
+    @Volatile
+    private var sensitiveHiddenListener: ((String?) -> Unit)? = null
 
     private val _connected = MutableStateFlow(false)
     val connected: StateFlow<Boolean> = _connected.asStateFlow()
@@ -44,6 +46,14 @@ object EyeCareAccessibilityBridge {
 
     internal fun setConnectionListener(listener: ((Boolean) -> Unit)?) {
         connectionListener = listener
+    }
+
+    internal fun setSensitiveHiddenListener(listener: ((String?) -> Unit)?) {
+        sensitiveHiddenListener = listener
+    }
+
+    internal fun notifySensitiveHidden(pkg: String?) {
+        mainHandler.post { sensitiveHiddenListener?.invoke(pkg) }
     }
 
     internal fun onConnected(service: EyeCareAccessibilityService) {
@@ -71,6 +81,11 @@ object EyeCareAccessibilityBridge {
         mainHandler.post { svc.unbindEngineService() }
     }
 
+    fun setAutoHideOnSensitivePrompts(enabled: Boolean) {
+        val svc = serviceInstance ?: return
+        mainHandler.post { svc.setAutoHideOnSensitivePrompts(enabled) }
+    }
+
     fun attachOverlay(): Boolean {
         val svc = serviceInstance ?: return false
         mainHandler.post { svc.attachAccessibilityOverlay() }
@@ -89,10 +104,7 @@ object EyeCareAccessibilityBridge {
         tooClose: Boolean
     ): Boolean {
         val svc = serviceInstance ?: return false
-        mainHandler.post {
-            svc.attachAccessibilityOverlay()
-            svc.overlayView?.updateFilter(params, blinkOpacity, breakDue, tooClose)
-        }
+        mainHandler.post { svc.applyFilter(params, blinkOpacity, breakDue, tooClose) }
         return true
     }
 
@@ -116,6 +128,13 @@ class EyeCareAccessibilityService : AccessibilityService() {
     internal var overlayView: EyeCareOverlayView? = null
     private var isEngineBound = false
 
+    private var autoHideOnSensitivePrompts = true
+    private var hiddenForSensitivePkg: String? = null
+    private var lastParams: ComputedFilterParams? = null
+    private var lastBlinkOpacity: Float = 0.35f
+    private var lastBreakDue: Boolean = false
+    private var lastTooClose: Boolean = false
+
     private val engineConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) = Unit
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -131,15 +150,55 @@ class EyeCareAccessibilityService : AccessibilityService() {
         // Auto-resume silently if masterEnabled was already active (e.g. after reboot)
         scope.launch {
             val settings = SettingsRepository(applicationContext).settingsFlow.first()
+            autoHideOnSensitivePrompts = settings.autoHideOnSensitivePrompts
             if (settings.masterEnabled) {
                 EyeCareAccessibilityBridge.bindEngine()
             }
         }
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        if (!autoHideOnSensitivePrompts) {
+            if (hiddenForSensitivePkg != null) {
+                setHiddenForSensitive(null)
+            }
+            return
+        }
+
+        val pkg = event.packageName?.toString()
+        val cls = event.className?.toString()
+
+        if (SensitiveWindowDetector.isSensitiveWindow(pkg, cls)) {
+            setHiddenForSensitive(pkg)
+        } else if (hiddenForSensitivePkg != null && !SensitiveWindowDetector.isTransientNonActivityEvent(cls)) {
+            setHiddenForSensitive(null)
+        }
+    }
 
     override fun onInterrupt() = Unit
+
+    internal fun setAutoHideOnSensitivePrompts(enabled: Boolean) {
+        autoHideOnSensitivePrompts = enabled
+        if (!enabled && hiddenForSensitivePkg != null) {
+            setHiddenForSensitive(null)
+        }
+    }
+
+    private fun setHiddenForSensitive(pkg: String?) {
+        if (hiddenForSensitivePkg == pkg) return
+        hiddenForSensitivePkg = pkg
+        if (pkg != null) {
+            // Fully detach the window so InputFlinger never sets FLAG_WINDOW_IS_OBSCURED
+            detachAccessibilityOverlay()
+        } else if (isEngineBound && lastParams != null) {
+            attachAccessibilityOverlay()
+            lastParams?.let { p ->
+                overlayView?.updateFilter(p, lastBlinkOpacity, lastBreakDue, lastTooClose)
+            }
+        }
+        EyeCareAccessibilityBridge.notifySensitiveHidden(pkg)
+    }
 
     internal fun bindEngineService() {
         if (isEngineBound) return
@@ -158,8 +217,24 @@ class EyeCareAccessibilityService : AccessibilityService() {
         isEngineBound = false
     }
 
+    internal fun applyFilter(
+        params: ComputedFilterParams,
+        blinkOpacity: Float,
+        breakDue: Boolean,
+        tooClose: Boolean
+    ) {
+        lastParams = params
+        lastBlinkOpacity = blinkOpacity
+        lastBreakDue = breakDue
+        lastTooClose = tooClose
+        // Never re-attach while hidden over a Google/system security prompt
+        if (hiddenForSensitivePkg != null) return
+        attachAccessibilityOverlay()
+        overlayView?.updateFilter(params, blinkOpacity, breakDue, tooClose)
+    }
+
     internal fun attachAccessibilityOverlay() {
-        if (overlayView != null) return
+        if (overlayView != null || hiddenForSensitivePkg != null) return
         val view = EyeCareOverlayView(this)
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -194,6 +269,8 @@ class EyeCareAccessibilityService : AccessibilityService() {
     override fun onUnbind(intent: Intent?): Boolean {
         unbindEngineService()
         detachAccessibilityOverlay()
+        hiddenForSensitivePkg = null
+        lastParams = null
         EyeCareAccessibilityBridge.onDisconnected(this)
         return super.onUnbind(intent)
     }
@@ -202,6 +279,8 @@ class EyeCareAccessibilityService : AccessibilityService() {
         scope.cancel()
         unbindEngineService()
         detachAccessibilityOverlay()
+        hiddenForSensitivePkg = null
+        lastParams = null
         EyeCareAccessibilityBridge.onDisconnected(this)
         super.onDestroy()
     }

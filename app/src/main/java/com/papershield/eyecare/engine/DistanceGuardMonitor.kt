@@ -3,6 +3,8 @@ package com.papershield.eyecare.engine
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ExperimentalGetImage
@@ -20,17 +22,22 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Battery-friendly periodic distance check:
  * Opens front camera for a single analyzed frame, estimates proximity from
  * face bounding-box width ratio (without saving any image), and immediately unbinds.
+ * Includes an overlap guard and timeout so the camera can never stay stuck open.
  */
 class DistanceGuardMonitor(
     private val context: Context,
     private val lifecycleOwner: LifecycleOwner
 ) {
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor()
+    private val isChecking = AtomicBoolean(false)
     private val detector = FaceDetection.getClient(
         FaceDetectorOptions.Builder()
             .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
             .build()
     )
+
+    private var activeTimeout: Runnable? = null
 
     fun hasCameraPermission(): Boolean {
         return ContextCompat.checkSelfPermission(
@@ -48,12 +55,40 @@ class DistanceGuardMonitor(
             onResult(false)
             return
         }
+        if (!isChecking.compareAndSet(false, true)) {
+            return
+        }
 
+        val finished = AtomicBoolean(false)
         val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
-        cameraProviderFuture.addListener({
-            val cameraProvider = runCatching { cameraProviderFuture.get() }.getOrNull() ?: return@addListener
-            val handled = AtomicBoolean(false)
 
+        fun complete(cameraProvider: ProcessCameraProvider?, tooClose: Boolean) {
+            if (!finished.compareAndSet(false, true)) return
+            activeTimeout?.let { mainHandler.removeCallbacks(it) }
+            activeTimeout = null
+            ContextCompat.getMainExecutor(context).execute {
+                runCatching { cameraProvider?.unbindAll() }
+                isChecking.set(false)
+                onResult(tooClose)
+            }
+        }
+
+        val timeoutRunnable = Runnable {
+            val provider = runCatching { cameraProviderFuture.get() }.getOrNull()
+            complete(provider, false)
+        }
+        activeTimeout = timeoutRunnable
+        mainHandler.postDelayed(timeoutRunnable, CHECK_TIMEOUT_MS)
+
+        cameraProviderFuture.addListener({
+            if (finished.get()) return@addListener
+            val cameraProvider = runCatching { cameraProviderFuture.get() }.getOrNull()
+            if (cameraProvider == null) {
+                complete(null, false)
+                return@addListener
+            }
+
+            val handled = AtomicBoolean(false)
             val analysis = ImageAnalysis.Builder()
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .build()
@@ -67,10 +102,7 @@ class DistanceGuardMonitor(
                 val mediaImage = imageProxy.image
                 if (mediaImage == null) {
                     imageProxy.close()
-                    ContextCompat.getMainExecutor(context).execute {
-                        cameraProvider.unbindAll()
-                        onResult(false)
-                    }
+                    complete(cameraProvider, false)
                     return@setAnalyzer
                 }
 
@@ -86,16 +118,10 @@ class DistanceGuardMonitor(
                     .addOnSuccessListener { faces ->
                         val widestFace = faces.maxOfOrNull { it.boundingBox.width() } ?: 0
                         val ratio = widestFace / frameWidth
-                        ContextCompat.getMainExecutor(context).execute {
-                            cameraProvider.unbindAll()
-                            onResult(ratio >= faceWidthThreshold)
-                        }
+                        complete(cameraProvider, ratio >= faceWidthThreshold)
                     }
                     .addOnFailureListener {
-                        ContextCompat.getMainExecutor(context).execute {
-                            cameraProvider.unbindAll()
-                            onResult(false)
-                        }
+                        complete(cameraProvider, false)
                     }
                     .addOnCompleteListener {
                         imageProxy.close()
@@ -110,13 +136,20 @@ class DistanceGuardMonitor(
                     analysis
                 )
             } catch (_: Exception) {
-                onResult(false)
+                complete(cameraProvider, false)
             }
         }, ContextCompat.getMainExecutor(context))
     }
 
     fun shutdown() {
+        activeTimeout?.let { mainHandler.removeCallbacks(it) }
+        activeTimeout = null
+        isChecking.set(false)
         runCatching { detector.close() }
         executor.shutdown()
+    }
+
+    private companion object {
+        const val CHECK_TIMEOUT_MS = 5_000L
     }
 }

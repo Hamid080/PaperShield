@@ -43,6 +43,15 @@ jobs:
           mkdir -p "$HOME/.android"
           echo "$KEYSTORE_B64" | base64 -d > "$HOME/.android/release.keystore"
 
+      - name: Run Unit Tests
+        run: |
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+            ./gradlew testDebugUnitTest --no-daemon
+          else
+            gradle testDebugUnitTest --no-daemon
+          fi
+
       - name: Build Signed Release APK
         env:
           STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
